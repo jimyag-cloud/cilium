@@ -54,6 +54,7 @@ type endpointManager interface {
 	GetEndpointsByPodName(string) []*endpoint.Endpoint
 	WaitForEndpointsAtPolicyRev(ctx context.Context, rev uint64) error
 	UpdatePolicyMaps(context.Context) error
+	MigrateEndpointVNI(*endpoint.Endpoint, *slim_corev1.Pod) bool
 }
 
 type nodeManager interface {

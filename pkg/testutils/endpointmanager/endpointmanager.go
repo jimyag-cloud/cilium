@@ -19,6 +19,7 @@ import (
 	"github.com/cilium/cilium/pkg/endpoint/regeneration"
 	"github.com/cilium/cilium/pkg/endpointmanager"
 	"github.com/cilium/cilium/pkg/identity"
+	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
 	"github.com/cilium/cilium/pkg/option"
 )
 
@@ -135,6 +136,10 @@ func (*MockEndpointManager) RestoreEndpoint(ep *endpoint.Endpoint) error {
 
 func (*MockEndpointManager) UpdateReferences(ep *endpoint.Endpoint) error {
 	panic("MockEndpointManager.UpdateReferences not implemented")
+}
+
+func (*MockEndpointManager) MigrateEndpointVNI(ep *endpoint.Endpoint, pod *slim_corev1.Pod) bool {
+	panic("MockEndpointManager.MigrateEndpointVNI not implemented")
 }
 
 func (*MockEndpointManager) RemoveEndpoint(ep *endpoint.Endpoint, conf endpoint.DeleteConfig) []error {

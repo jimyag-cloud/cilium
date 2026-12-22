@@ -36,9 +36,9 @@ const (
 	reservedLabelsMissing = "Reserved labels must not be excluded for Cilium to work properly. " +
 		"Add '" + reservedLabelsPattern + "' to your label configuration."
 	// vniLabelsPattern is the mandatory identity prefix for native-vpc: the
-	// VNI identity label is the policy-plane subnet/logical-switch discriminator
-	// and must never be demoted to an information label by --labels whitelist
-	// configuration.
+	// VNI identity label is the policy-plane VPC discriminator (kube-ovn's
+	// tunnel_key is the VPC logical router key) and must never be demoted to
+	// an information label by --labels whitelist configuration.
 	vniLabelsPattern = labels.LabelSourceVNI + ":.*"
 )
 
