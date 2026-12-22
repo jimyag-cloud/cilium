@@ -260,6 +260,12 @@ func (m *endpointAPIManager) CreateEndpoint(ctx context.Context, epTemplate *mod
 					ep.VNIID = 0
 				}
 			}
+			if nativeVPCEnabled && pod != nil {
+				_, _, err := nativevpc.InterfaceSecurityGroupLabelsFromPodForIP(pod, ep.AddressForVNILookup())
+				if err != nil {
+					return invalidDataError(ep, err)
+				}
+			}
 
 			if _, ok := pod.Annotations[bandwidth.IngressBandwidth]; ok && !m.bandwidthManager.Enabled() {
 				m.logger.Warn("Endpoint has bandwidth annotation, but BPF bandwidth manager is disabled. This annotation is ignored.",

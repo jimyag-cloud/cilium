@@ -40,6 +40,9 @@ const (
 	// tunnel_key is the VPC logical router key) and must never be demoted to
 	// an information label by --labels whitelist configuration.
 	vniLabelsPattern = labels.LabelSourceVNI + ":.*"
+	// interfaceSecurityGroupLabelsPattern is the per-NIC policy dimension.
+	// Demoting it would collapse distinct interfaces of the same Pod.
+	interfaceSecurityGroupLabelsPattern = labels.LabelSourceInterfaceSecurityGroups + ":.*"
 )
 
 // LabelPrefix is Cilium's representation of a label prefix.
@@ -184,7 +187,13 @@ func ParseLabelPrefixCfg(logger *slog.Logger, prefixes, nodePrefixes []string, f
 	for _, reservedIdentityLabels := range allReservedIdentities {
 		allReservedLabels.MergeLabels(reservedIdentityLabels.Labels())
 	}
-	if filteredLabels, _ := cfg.filterLabels(allReservedLabels); len(filteredLabels) != len(allReservedLabels) {
+	filteredReserved := 0
+	for _, label := range allReservedLabels {
+		if cfg.accepts(label) {
+			filteredReserved++
+		}
+	}
+	if filteredReserved != len(allReservedLabels) {
 		logger.Error(reservedLabelsMissing)
 	}
 
@@ -195,6 +204,7 @@ func ParseLabelPrefixCfg(logger *slog.Logger, prefixes, nodePrefixes []string, f
 	if option.Config.EnableNativeVPC {
 		ensureLabelPrefix(cfg, reservedLabelsPattern)
 		ensureLabelPrefix(cfg, vniLabelsPattern)
+		ensureLabelPrefix(cfg, interfaceSecurityGroupLabelsPattern)
 	}
 
 	validLabelPrefixes = cfg
@@ -249,27 +259,28 @@ func defaultLabelPrefixCfg() *labelPrefixCfg {
 	}
 
 	expressions := []string{
-		reservedLabelsPattern,                                           // include all reserved labels
-		regexp.QuoteMeta(k8sConst.PodNamespaceLabel),                    // include io.kubernetes.pod.namespace
-		regexp.QuoteMeta(k8sConst.PodNamespaceMetaLabels),               // include all namespace labels
-		regexp.QuoteMeta(k8sConst.AppKubernetes),                        // include app.kubernetes.io
-		regexp.QuoteMeta(k8sConst.PolicyLabelCluster),                   // include io.cilium.k8s.policy.cluster
-		regexp.QuoteMeta(k8sConst.PolicyLabelServiceAccount),            // include io.cilium.k8s.policy.serviceaccount
-		`!io\.kubernetes`,                                               // ignore all other io.kubernetes labels
-		`!kubernetes\.io`,                                               // ignore all other kubernetes.io labels
-		"!" + regexp.QuoteMeta(k8sConst.StatefulSetPodNameLabel),        // ignore statefulset.kubernetes.io/pod-name label
-		"!" + regexp.QuoteMeta(k8sConst.StatefulSetPodIndexLabel),       // ignore apps.kubernetes.io/pod-index label
-		"!" + regexp.QuoteMeta(k8sConst.IndexedJobCompletionIndexLabel), // ignore batch.kubernetes.io/job-completion-index label
-		"!" + regexp.QuoteMeta(k8sConst.BatchJobControllerUID),          // ignore batch.kubernetes.io/controller-uid
-		`!.*beta\.kubernetes\.io`,                                       // ignore all beta.kubernetes.io labels
-		`!k8s\.io`,                                                      // ignore all k8s.io labels
-		`!pod-template-generation`,                                      // ignore pod-template-generation
-		`!pod-template-hash`,                                            // ignore pod-template-hash
-		`!controller-revision-hash`,                                     // ignore controller-revision-hash
-		`!controller-uid`,                                               // ignore controller-uid
-		`!annotation.*`,                                                 // ignore all annotation labels
-		`!etcd_node`,                                                    // ignore etcd_node label
-		`!topology\.kubernetes\.io`,                                     // ignore all topology.kubernetes.io labels
+		reservedLabelsPattern,                                            // include all reserved labels
+		regexp.QuoteMeta(k8sConst.PodNamespaceLabel),                     // include io.kubernetes.pod.namespace
+		regexp.QuoteMeta(k8sConst.PodNamespaceMetaLabels),                // include all namespace labels
+		regexp.QuoteMeta(k8sConst.AppKubernetes),                         // include app.kubernetes.io
+		regexp.QuoteMeta(k8sConst.PolicyLabelCluster),                    // include io.cilium.k8s.policy.cluster
+		regexp.QuoteMeta(k8sConst.PolicyLabelServiceAccount),             // include io.cilium.k8s.policy.serviceaccount
+		`!io\.kubernetes`,                                                // ignore all other io.kubernetes labels
+		`!kubernetes\.io`,                                                // ignore all other kubernetes.io labels
+		"!" + regexp.QuoteMeta(k8sConst.StatefulSetPodNameLabel),         // ignore statefulset.kubernetes.io/pod-name label
+		"!" + regexp.QuoteMeta(k8sConst.StatefulSetPodIndexLabel),        // ignore apps.kubernetes.io/pod-index label
+		"!" + regexp.QuoteMeta(k8sConst.IndexedJobCompletionIndexLabel),  // ignore batch.kubernetes.io/job-completion-index label
+		"!" + regexp.QuoteMeta(k8sConst.BatchJobControllerUID),           // ignore batch.kubernetes.io/controller-uid
+		`!.*beta\.kubernetes\.io`,                                        // ignore all beta.kubernetes.io labels
+		`!k8s\.io`,                                                       // ignore all k8s.io labels
+		`!pod-template-generation`,                                       // ignore pod-template-generation
+		`!pod-template-hash`,                                             // ignore pod-template-hash
+		`!controller-revision-hash`,                                      // ignore controller-revision-hash
+		`!controller-uid`,                                                // ignore controller-uid
+		`!annotation.*`,                                                  // ignore all annotation labels
+		`!etcd_node`,                                                     // ignore etcd_node label
+		`!topology\.kubernetes\.io`,                                      // ignore all topology.kubernetes.io labels
+		`!` + regexp.QuoteMeta(labels.InterfaceSecurityGroupLabelPrefix), // reserved for per-NIC identities
 	}
 
 	for _, e := range expressions {
@@ -330,43 +341,24 @@ func (cfg *labelPrefixCfg) filterLabels(lbls labels.Labels) (identityLabels, inf
 	identityLabels = labels.Labels{}
 	informationLabels = labels.Labels{}
 	for k, v := range lbls {
-		// Native-vpc policy correctness requires reserved and VNI labels to
-		// remain identity labels. Outside that mode preserve upstream filtering.
-		if option.Config.EnableNativeVPC &&
-			(v.Source == labels.LabelSourceReserved || v.Source == labels.LabelSourceVNI) {
+		// Security invariants override user filtering. Reserved labels are
+		// always identity labels. In native-vpc mode the VNI identity label is equally
+		// mandatory: demoting it would merge equal-labeled endpoints from
+		// different VNIs into one numeric identity and make fromEndpoints
+		// VPC-blind even though the ipcache/datapath remain VNI-scoped.
+		if v.Source == labels.LabelSourceK8s &&
+			(v.Key == labels.VNIKey || strings.HasPrefix(v.Key, labels.InterfaceSecurityGroupLabelPrefix)) {
+			continue
+		}
+		if v.Source == labels.LabelSourceReserved ||
+			(option.Config.EnableNativeVPC &&
+				(v.Source == labels.LabelSourceVNI ||
+					v.Source == labels.LabelSourceInterfaceSecurityGroups)) {
 			identityLabels[k] = v
 			continue
 		}
 
-		included, ignored := 0, 0
-
-		for _, p := range cfg.LabelPrefixes {
-			if m, len := p.matches(v); m {
-				if p.Ignore {
-					// save length of shortest matching ignore
-					if ignored == 0 || len < ignored {
-						ignored = len
-					}
-				} else {
-					// save length of longest matching include
-					if len > included {
-						included = len
-					}
-				}
-			}
-		}
-
-		// A label is accepted if :
-		// - No inclusive LabelPrefix (Ignore flag not set) is
-		//   configured and label is not ignored.
-		// - An inclusive LabelPrefix matches the label
-		// - If both an inclusive and ignore LabelPrefix match, the
-		//   label is accepted if the matching section in the label
-		//   is greater than the ignored matching section in label,
-		//   e.g. when evaluating the label foo.bar, the prefix rules
-		//   {!foo, foo.bar} will cause the label to be accepted
-		//   because the inclusive prefix matches over a longer section.
-		if (!cfg.whitelist && ignored == 0) || included > ignored {
+		if cfg.accepts(v) {
 			// Just want to make sure we don't have labels deleted in
 			// on side and disappearing in the other side...
 			identityLabels[k] = v
@@ -375,6 +367,29 @@ func (cfg *labelPrefixCfg) filterLabels(lbls labels.Labels) (identityLabels, inf
 		}
 	}
 	return identityLabels, informationLabels
+}
+
+// accepts reports whether the configured prefixes accept a label without
+// applying runtime identity invariants.
+func (cfg *labelPrefixCfg) accepts(v labels.Label) bool {
+	included, ignored := 0, 0
+	for _, p := range cfg.LabelPrefixes {
+		if m, length := p.matches(v); m {
+			if p.Ignore {
+				if ignored == 0 || length < ignored {
+					ignored = length
+				}
+			} else if length > included {
+				included = length
+			}
+		}
+	}
+
+	// A label is accepted if:
+	// - no inclusive LabelPrefix is configured and the label is not ignored;
+	// - an inclusive LabelPrefix matches;
+	// - an inclusive match is longer than an ignore match.
+	return (!cfg.whitelist && ignored == 0) || included > ignored
 }
 
 // Filter returns Labels from the given labels that have the same source and the

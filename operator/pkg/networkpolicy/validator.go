@@ -110,7 +110,7 @@ func (pv *policyValidator) handleCNPEvent(ctx context.Context, event resource.Ev
 		errs = errors.Join(errs, pv.checkMutalAuthUsage(r))
 	}
 
-	newPol.Status.Conditions = updateCondition(event.Object.Status.Conditions, errs)
+	newPol.Status.Conditions = updateCondition(event.Object.Status.Conditions, errs, pol.Generation)
 	if newPol.Status.DeepEqual(&pol.Status) {
 		return nil
 	}
@@ -163,7 +163,7 @@ func (pv *policyValidator) handleCCNPEvent(ctx context.Context, event resource.E
 		errs = errors.Join(errs, pv.checkMutalAuthUsage(r))
 	}
 
-	newPol.Status.Conditions = updateCondition(event.Object.Status.Conditions, errs)
+	newPol.Status.Conditions = updateCondition(event.Object.Status.Conditions, errs, pol.Generation)
 	if newPol.Status.DeepEqual(&pol.Status) {
 		return nil
 	}
@@ -217,7 +217,7 @@ func validateCNPNodeSelector(spec *api.Rule) error {
 
 // updateCondition creates or updates the policy validation condition in Conditions, setting
 // the transition time as necessary.
-func updateCondition(conditions []cilium_api_v2.NetworkPolicyCondition, errs error) []cilium_api_v2.NetworkPolicyCondition {
+func updateCondition(conditions []cilium_api_v2.NetworkPolicyCondition, errs error, generation int64) []cilium_api_v2.NetworkPolicyCondition {
 	wantCondition := corev1.ConditionTrue
 	message := "Policy validation succeeded"
 	if errs != nil {
@@ -231,7 +231,7 @@ func updateCondition(conditions []cilium_api_v2.NetworkPolicyCondition, errs err
 		if cond.Type == cilium_api_v2.PolicyConditionValid {
 			foundIdx = i
 			// If nothing important changed, short-circuit
-			if cond.Status == wantCondition && cond.Message == message {
+			if cond.Status == wantCondition && cond.Message == message && cond.ObservedGeneration == generation {
 				return conditions
 			}
 			break
@@ -242,6 +242,7 @@ func updateCondition(conditions []cilium_api_v2.NetworkPolicyCondition, errs err
 	newCond := cilium_api_v2.NetworkPolicyCondition{
 		Type:               cilium_api_v2.PolicyConditionValid,
 		Status:             wantCondition,
+		ObservedGeneration: generation,
 		LastTransitionTime: slimv1.Now(),
 		Message:            message,
 	}

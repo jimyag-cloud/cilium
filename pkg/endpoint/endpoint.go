@@ -2236,6 +2236,18 @@ func (e *Endpoint) metadataResolver(ctx context.Context,
 		source = labels.LabelSourceAny
 	}
 
+	var interfaceSecurityGroupLabels labels.Labels
+	if option.Config.EnableNativeVPC {
+		var sgErr error
+		interfaceSecurityGroupLabels, _, sgErr = nativevpc.InterfaceSecurityGroupLabelsFromPodForIP(
+			pod, e.AddressForVNILookup(),
+		)
+		if sgErr != nil {
+			return false, fmt.Errorf("resolve per-interface security groups: %w", sgErr)
+		}
+		controllerBaseLabels.MergeLabels(interfaceSecurityGroupLabels)
+	}
+
 	// Inject/refresh the VNI identity label so the identity/policy plane
 	// carries the same scope as the (VNI, IP) ipcache/datapath key. The VNI is
 	// kube-ovn's tunnel_key: the VPC (logical router) key, so all subnets of a
@@ -2258,6 +2270,11 @@ func (e *Endpoint) metadataResolver(ctx context.Context,
 		// UpdateLabels below filters by the k8s source and never replaces a
 		// label of the vni source.
 		if vni := e.GetVNIID(); vni > 0 && e.replaceIdentityLabels(labels.LabelSourceVNI, vniIdentityLabels(vni)) != 0 {
+			labelsChanged = true
+		}
+		if e.replaceIdentityLabels(
+			labels.LabelSourceInterfaceSecurityGroups, interfaceSecurityGroupLabels,
+		) != 0 {
 			labelsChanged = true
 		}
 		e.unlock()

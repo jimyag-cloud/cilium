@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cilium/cilium/api/v1/models"
+	"github.com/cilium/cilium/pkg/identity"
 	v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
 	slim_metav1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/apis/meta/v1"
+	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/policy"
 	proxytypes "github.com/cilium/cilium/pkg/proxy/types"
 	testpolicy "github.com/cilium/cilium/pkg/testutils/policy"
@@ -58,6 +60,28 @@ func TestGetCiliumEndpointStatus(t *testing.T) {
 	require.Equal(t, models.NamedPorts{}, status.NamedPorts)
 	// ServiceAccount should be empty when no pod is set
 	require.Empty(t, status.ServiceAccount)
+}
+
+func TestGetCiliumEndpointStatusReportsRealizedPolicyEnforcement(t *testing.T) {
+	logger := hivetest.Logger(t)
+	repo := policy.NewPolicyRepository(logger, nil, nil, nil, nil, testpolicy.NewPolicyMetricsNoop())
+	e := &Endpoint{
+		realizedPolicy:   policy.NewEndpointPolicy(logger, repo),
+		SecurityIdentity: identity.NewIdentity(100, labels.Labels{}),
+	}
+	e.realizedPolicy.SelectorPolicy.IngressPolicyEnabled = true
+	e.realizedPolicy.SelectorPolicy.EgressPolicyEnabled = true
+
+	require.Equal(t, &v2.EndpointPolicy{
+		Ingress: &v2.EndpointPolicyDirection{Enforcing: true},
+		Egress:  &v2.EndpointPolicyDirection{Enforcing: true},
+	}, getEndpointPolicy(e))
+
+	e.realizedPolicy.SelectorPolicy.IngressPolicyEnabled = false
+	e.realizedPolicy.SelectorPolicy.EgressPolicyEnabled = true
+	policyStatus := getEndpointPolicy(e)
+	require.False(t, policyStatus.Ingress.Enforcing)
+	require.True(t, policyStatus.Egress.Enforcing)
 }
 
 func TestCiliumEndpointStatusProxyNACK(t *testing.T) {

@@ -356,7 +356,9 @@ func (k *K8sPodWatcher) updateK8sPodV1(ctx context.Context, oldK8sPod, newK8sPod
 	annoChangedFIBTableID := option.Config.EnableFibTableIDAnnotation &&
 		!k8s.AnnotationsEqual([]string{annotation.FIBTableID}, oldAnno, newAnno)
 	annoChangedDisableSIP := !k8s.AnnotationsEqual([]string{annotation.DisableSourceIPVerification}, oldAnno, newAnno)
-	annotationsChanged := annoChangedBandwidth || annoChangedPriority || annoChangedNoTrack || annoChangedFIBTableID || annoChangedDisableSIP
+	annoChangedInterfaceSG := nativevpc.InterfaceSecurityGroupAnnotationsChanged(oldAnno, newAnno)
+	annotationsChanged := annoChangedBandwidth || annoChangedPriority || annoChangedNoTrack ||
+		annoChangedFIBTableID || annoChangedDisableSIP || annoChangedInterfaceSG
 
 	// Check label updates too.
 	oldK8sPodLabels, _ := labelsfilter.Filter(labels.Map2Labels(oldK8sPod.ObjectMeta.Labels, labels.LabelSourceK8s))
@@ -371,7 +373,7 @@ func (k *K8sPodWatcher) updateK8sPodV1(ctx context.Context, oldK8sPod, newK8sPod
 	uidChanged := oldK8sPod.UID != newK8sPod.UID
 
 	// Nothing changed.
-	if !annotationsChanged && !labelsChanged {
+	if !annotationsChanged && !labelsChanged && !nativevpc.HasInterfaceSecurityGroupAnnotations(newK8sPod) {
 		scopedLog.Debug(
 			"Pod does not have any annotations nor labels changed",
 			logfields.OldLabels, oldK8sPod.GetObjectMeta().GetLabels(),
@@ -393,6 +395,7 @@ func (k *K8sPodWatcher) updateK8sPodV1(ctx context.Context, oldK8sPod, newK8sPod
 		return err
 	}
 
+	var endpointErrs []error
 	for _, podEP := range podEPs {
 		if labelsChanged || uidChanged {
 			// Consider a UID change the same as a label change in case the pod's
@@ -408,13 +411,38 @@ func (k *K8sPodWatcher) updateK8sPodV1(ctx context.Context, oldK8sPod, newK8sPod
 					logfields.EndpointID, podEP.GetID(),
 					logfields.Labels, newPodLabels,
 				)
-				return err
+				endpointErrs = append(endpointErrs, err)
+				continue
 			}
 
 			// Synchronize Pod labels with CiliumEndpoint labels if there is a change.
 			if !option.Config.DisableCiliumEndpointCRD {
 				updateCiliumEndpointLabels(k.logger, k.clientset, podEP, newK8sPod.Labels)
 			}
+		}
+
+		if option.Config.EnableNativeVPC {
+			sgLabels, _, err := nativevpc.InterfaceSecurityGroupLabelsFromPodForIP(
+				newK8sPod, podEP.AddressForVNILookup(),
+			)
+			if err != nil {
+				scopedLog.Warn(
+					"Unable to update per-interface security group identity labels",
+					logfields.Error, err,
+					logfields.EndpointID, podEP.GetID(),
+				)
+				// Keep the last admitted labels (fail closed for this NIC) and
+				// still reconcile the remaining interfaces of the same Pod.
+				endpointErrs = append(endpointErrs, err)
+				continue
+			}
+			podEP.UpdateLabels(
+				context.Background(),
+				labels.LabelSourceInterfaceSecurityGroups,
+				sgLabels,
+				nil,
+				false,
+			)
 		}
 
 		if annotationsChanged {
@@ -477,7 +505,7 @@ func (k *K8sPodWatcher) updateK8sPodV1(ctx context.Context, oldK8sPod, newK8sPod
 		}
 	}
 
-	return err
+	return errors.Join(err, errors.Join(endpointErrs...))
 }
 
 func realizePodAnnotationUpdate(podEP *endpoint.Endpoint) {

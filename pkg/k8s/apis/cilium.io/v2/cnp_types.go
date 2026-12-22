@@ -260,6 +260,9 @@ type NetworkPolicyCondition struct {
 	// The status of the condition, one of True, False, or Unknown
 	// +kubebuilder:validation:Required
 	Status v1.ConditionStatus `json:"status"`
+	// ObservedGeneration is the policy generation this condition describes.
+	// +kubebuilder:validation:Optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// The last time the condition transitioned from one status to another.
 	// +kubebuilder:validation:Optional
 	LastTransitionTime slimv1.Time `json:"lastTransitionTime,omitempty"`

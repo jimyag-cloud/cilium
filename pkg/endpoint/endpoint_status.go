@@ -14,6 +14,7 @@ import (
 	"github.com/cilium/cilium/pkg/logging"
 	"github.com/cilium/cilium/pkg/logging/logfields"
 	"github.com/cilium/cilium/pkg/node"
+	"github.com/cilium/cilium/pkg/option"
 	"github.com/cilium/cilium/pkg/time"
 )
 
@@ -57,6 +58,21 @@ func (e *Endpoint) getEndpointNetworking(logger *slog.Logger, mdlNetworking *mod
 	return
 }
 
+func getEndpointPolicy(e *Endpoint) *cilium_v2.EndpointPolicy {
+	if e.realizedPolicy == nil || e.realizedPolicy.SelectorPolicy == nil || e.SecurityIdentity == nil {
+		return nil
+	}
+	ingress := e.realizedPolicy.SelectorPolicy.IngressPolicyEnabled
+	egress := e.realizedPolicy.SelectorPolicy.EgressPolicyEnabled
+	if e.Options != nil && e.Options.IsEnabled(option.PolicyAuditMode) {
+		ingress, egress = false, false
+	}
+	return &cilium_v2.EndpointPolicy{
+		Ingress: &cilium_v2.EndpointPolicyDirection{Enforcing: ingress},
+		Egress:  &cilium_v2.EndpointPolicyDirection{Enforcing: egress},
+	}
+}
+
 func compressEndpointState(state models.EndpointState) string {
 	switch state {
 	case models.EndpointStateRestoring, models.EndpointStateWaitingDashToDashRegenerate,
@@ -90,6 +106,7 @@ func (e *Endpoint) GetCiliumEndpointStatus() *cilium_v2.EndpointStatus {
 		ID:                  int64(e.ID),
 		ExternalIdentifiers: e.getModelEndpointIdentitiersRLocked(),
 		Identity:            getEndpointIdentity(identitymodel.CreateModel(e.SecurityIdentity)),
+		Policy:              getEndpointPolicy(e),
 		Networking:          e.getEndpointNetworking(logger, e.getModelNetworkingRLocked()),
 		State:               compressEndpointState(e.getModelCurrentStateRLocked()),
 		Encryption:          cilium_v2.EncryptionSpec{Key: int(node.GetEndpointEncryptKeyIndex(ln, e.wgConfig.Enabled(), e.ipsecConfig.Enabled()))},

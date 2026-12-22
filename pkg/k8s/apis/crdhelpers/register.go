@@ -8,6 +8,7 @@ import (
 	goerrors "errors"
 	"fmt"
 	"log/slog"
+	"maps"
 
 	"github.com/blang/semver/v4"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -132,7 +133,12 @@ func updateV1CRD(
 			if needsUpdate {
 				scopedLog.Debug("CRD validation is different, updating it...")
 
-				currentCRD.ObjectMeta.Labels = targetCRD.ObjectMeta.Labels
+				labels := maps.Clone(currentCRD.ObjectMeta.Labels)
+				if labels == nil {
+					labels = map[string]string{}
+				}
+				maps.Copy(labels, targetCRD.ObjectMeta.Labels)
+				currentCRD.ObjectMeta.Labels = labels
 				currentCRD.Spec = targetCRD.Spec
 
 				// Even though v1 CRDs omit this field by default (which also

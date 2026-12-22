@@ -178,6 +178,26 @@ func TestCreateUpdateCRD(t *testing.T) {
 	}
 }
 
+func TestUpdateV1CRDPreservesUnrelatedLabels(t *testing.T) {
+	current := getV1TestCRD()
+	current.Labels["example.com/owner"] = "jcloud-operator"
+	current.Labels[labelKey] = "0.1"
+	client := fake.NewSimpleClientset(current)
+	target := getV1TestCRD()
+
+	err := updateV1CRD(
+		hivetest.Logger(t), target, current, client.ApiextensionsV1(), immediatePoller{},
+		func(_, _ *apiextensionsv1.CustomResourceDefinition) (bool, error) { return true, nil },
+	)
+	require.NoError(t, err)
+	stored, err := client.ApiextensionsV1().CustomResourceDefinitions().Get(
+		t.Context(), target.Name, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "jcloud-operator", stored.Labels["example.com/owner"])
+	require.Equal(t, k8sconst.CustomResourceDefinitionSchemaVersion, stored.Labels[labelKey])
+}
+
 func TestNeedsUpdateNoValidation(t *testing.T) {
 	v1CRD := getV1TestCRD()
 	v1CRD.Spec.Versions[0].Schema = nil
@@ -282,4 +302,14 @@ func (m fakePoller) Poll(
 	conditionFn func() (bool, error),
 ) error {
 	return nil
+}
+
+type immediatePoller struct{}
+
+func (immediatePoller) Poll(
+	_, _ time.Duration,
+	conditionFn func() (bool, error),
+) error {
+	_, err := conditionFn()
+	return err
 }

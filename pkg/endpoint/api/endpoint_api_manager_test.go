@@ -4,7 +4,10 @@
 package api
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cilium/hive/hivetest"
@@ -14,10 +17,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/cilium/cilium/api/v1/models"
 	"github.com/cilium/cilium/pkg/endpoint"
 	endpointmetadata "github.com/cilium/cilium/pkg/endpoint/metadata"
 	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
 	slim_metav1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/apis/meta/v1"
+	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/labelsfilter"
 	"github.com/cilium/cilium/pkg/option"
 	"github.com/cilium/cilium/pkg/time"
@@ -326,4 +331,48 @@ func TestRequireVNI(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+}
+
+type deletionQueueManager struct {
+	deletedID          string
+	deletedContainerID string
+}
+
+func (m *deletionQueueManager) CreateEndpoint(
+	context.Context, *models.EndpointChangeRequest,
+) (*endpoint.Endpoint, int, error) {
+	return nil, 0, nil
+}
+
+func (m *deletionQueueManager) DeleteEndpoint(id string) (int, error) {
+	m.deletedID = id
+	return 0, nil
+}
+
+func (m *deletionQueueManager) DeleteEndpointByContainerID(containerID string) (int, error) {
+	m.deletedContainerID = containerID
+	return 0, nil
+}
+
+func (m *deletionQueueManager) EndpointUpdate(string, *models.EndpointConfigurationSpec) error {
+	return nil
+}
+
+func (m *deletionQueueManager) ModifyEndpointIdentityLabelsFromAPI(
+	string, labels.Labels, labels.Labels,
+) (int, error) {
+	return 0, nil
+}
+
+func TestDeletionQueueReplaysCNIAttachmentID(t *testing.T) {
+	const endpointID = "cni-attachment-id:container-id:net1"
+	file := filepath.Join(t.TempDir(), "endpoint.delete")
+	require.NoError(t, os.WriteFile(file, []byte(endpointID), 0o600))
+
+	manager := &deletionQueueManager{}
+	queue := &DeletionQueue{logger: hivetest.Logger(t), endpointAPIManager: manager}
+	require.NoError(t, queue.processQueuedDeleteEntryLocked(file))
+
+	require.Equal(t, endpointID, manager.deletedID)
+	require.Empty(t, manager.deletedContainerID)
 }

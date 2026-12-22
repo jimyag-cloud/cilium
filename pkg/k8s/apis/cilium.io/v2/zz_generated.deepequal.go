@@ -2237,6 +2237,9 @@ func (in *NetworkPolicyCondition) DeepEqual(other *NetworkPolicyCondition) bool 
 	if in.Status != other.Status {
 		return false
 	}
+	if in.ObservedGeneration != other.ObservedGeneration {
+		return false
+	}
 	if !in.LastTransitionTime.DeepEqual(&other.LastTransitionTime) {
 		return false
 	}

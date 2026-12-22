@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
+	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/option"
 )
 
@@ -70,6 +71,10 @@ const (
 	primaryProvider         = "ovn"
 	providerIPAddressSuffix = ".kubernetes.io/ip_address"
 	providerTunnelKeySuffix = ".kubernetes.io/tunnel_key"
+	// InterfaceSecurityGroupAnnotationSuffix is JCloud's provider-scoped annotation
+	// suffix. It is distinct from kube-ovn's security_groups suffix, which
+	// programs OVN ACLs and must not be consumed as Cilium policy.
+	InterfaceSecurityGroupAnnotationSuffix = ".kubernetes.io/cilium_security_groups"
 )
 
 // tunnelKeyProvidersForIP returns the kube-ovn providers that allocated ip for
@@ -201,4 +206,88 @@ func VNIFromPodForIP(pod *slim_corev1.Pod, ip string) (uint64, Result, error) {
 		return 0, Invalid, fmt.Errorf("annotation %q value %d exceeds the maximum VNI (%d)", key, vni, MaxVNI)
 	}
 	return vni, Valid, nil
+}
+
+// InterfaceSecurityGroupLabelsFromPodForIP returns the identity labels for the
+// single NIC whose endpoint IP is ip. The provider is selected by address,
+// exactly as for the native-vpc VNI, so overlapping IPs in two VPCs never share
+// this per-interface policy dimension.
+//
+// Absent means the workload does not use JCloud's per-NIC security groups and
+// returns an empty non-nil map. A malformed present annotation fails closed.
+func InterfaceSecurityGroupLabelsFromPodForIP(pod *slim_corev1.Pod, ip string) (labels.Labels, Result, error) {
+	if !option.Config.EnableNativeVPC {
+		return labels.Labels{}, Disabled, nil
+	}
+	if pod == nil {
+		return labels.Labels{}, Absent, fmt.Errorf("missing pod metadata")
+	}
+	if pod.Spec.HostNetwork {
+		return labels.Labels{}, HostNetwork, nil
+	}
+
+	providers, claimed := tunnelKeyProvidersForIP(pod, ip)
+	provider := primaryProvider
+	switch {
+	case len(providers) == 1:
+		provider = providers[0]
+	case len(providers) > 1:
+		return labels.Labels{}, Invalid, fmt.Errorf(
+			"address %s is claimed by %d kube-ovn providers (%s): the VPC of this interface cannot be decided",
+			ip, len(providers), strings.Join(providers, ", "),
+		)
+	case claimed && ip != "":
+		return labels.Labels{}, Absent, fmt.Errorf(
+			"missing a security group provider: address %s was not allocated by any kube-ovn provider of this pod", ip,
+		)
+	}
+
+	key := provider + InterfaceSecurityGroupAnnotationSuffix
+	raw, ok := pod.Annotations[key]
+	if !ok {
+		return labels.Labels{}, Absent, nil
+	}
+	if strings.TrimSpace(raw) == "" {
+		return labels.Labels{}, Invalid, fmt.Errorf("annotation %q must contain at least one security group", key)
+	}
+	out := labels.Labels{}
+	for part := range strings.SplitSeq(raw, ",") {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			return labels.Labels{}, Invalid, fmt.Errorf("annotation %q contains an empty security group", key)
+		}
+		label := labels.InterfaceSecurityGroupLabel(name)
+		out[label.Key] = label
+	}
+	return out, Valid, nil
+}
+
+// HasInterfaceSecurityGroupAnnotations reports whether the Pod carries any
+// provider-scoped JCloud security group annotation.
+func HasInterfaceSecurityGroupAnnotations(pod *slim_corev1.Pod) bool {
+	if pod == nil {
+		return false
+	}
+	for key := range pod.Annotations {
+		if strings.HasSuffix(key, InterfaceSecurityGroupAnnotationSuffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// InterfaceSecurityGroupAnnotationsChanged reports whether any provider-scoped
+// JCloud security group annotation was added, removed, or changed.
+func InterfaceSecurityGroupAnnotationsChanged(oldAnnotations, newAnnotations map[string]string) bool {
+	for key, value := range oldAnnotations {
+		if strings.HasSuffix(key, InterfaceSecurityGroupAnnotationSuffix) && newAnnotations[key] != value {
+			return true
+		}
+	}
+	for key, value := range newAnnotations {
+		if strings.HasSuffix(key, InterfaceSecurityGroupAnnotationSuffix) && oldAnnotations[key] != value {
+			return true
+		}
+	}
+	return false
 }

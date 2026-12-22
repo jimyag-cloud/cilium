@@ -1665,6 +1665,65 @@ func TestMetadataResolver(t *testing.T) {
 	}
 }
 
+func TestMetadataResolverAppliesPerInterfaceSecurityGroupLabels(t *testing.T) {
+	prevEnabled := option.Config.EnableNativeVPC
+	prevAnnotation := option.Config.NativeVPCVNIAnnotation
+	prevIPv4 := option.Config.EnableIPv4
+	option.Config.EnableNativeVPC = true
+	option.Config.NativeVPCVNIAnnotation = "ovn.kubernetes.io/tunnel_key"
+	option.Config.EnableIPv4 = false
+	t.Cleanup(func() {
+		option.Config.EnableNativeVPC = prevEnabled
+		option.Config.NativeVPCVNIAnnotation = prevAnnotation
+		option.Config.EnableIPv4 = prevIPv4
+	})
+
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Namespace: "tenant-a", Name: "vm",
+		Annotations: map[string]string{
+			"ovn.kubernetes.io/ip_address":                          "10.16.0.5",
+			"ovn.kubernetes.io/tunnel_key":                          "36",
+			"ovn.kubernetes.io/cilium_security_groups":              "jcloud-baseline,jcloud-sg-primary",
+			"net1.default.ovn.kubernetes.io/ip_address":             "192.168.1.10",
+			"net1.default.ovn.kubernetes.io/tunnel_key":             "37",
+			"net1.default.ovn.kubernetes.io/cilium_security_groups": "jcloud-baseline,jcloud-sg-auxiliary",
+		},
+	}}
+
+	for _, test := range []struct {
+		name, ip, group, otherGroup string
+		vni                         uint64
+	}{
+		{name: "primary", ip: "10.16.0.5", group: "jcloud-sg-primary", otherGroup: "jcloud-sg-auxiliary", vni: 36},
+		{name: "auxiliary", ip: "192.168.1.10", group: "jcloud-sg-auxiliary", otherGroup: "jcloud-sg-primary", vni: 37},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := newTestEndpointModel(0, StateWaitingForIdentity)
+			p := createTestEndpointParams(t)
+			ep, err := NewEndpointFromChangeModel(p, nil, &FakeEndpointProxy{}, model, nil)
+			require.NoError(t, err)
+			ep.K8sNamespace, ep.K8sPodName, ep.K8sUID = pod.Namespace, pod.Name, string(pod.UID)
+			ep.IPv4 = netip.MustParseAddr(test.ip)
+
+			_, err = ep.metadataResolver(t.Context(), false, true, labels.Labels{},
+				func(ns, podName, uid string, newPod bool) (*corev1.Pod, *K8sMetadata, error) {
+					return pod, &K8sMetadata{}, nil
+				})
+			require.NoError(t, err)
+			require.Equal(t, test.vni, ep.GetVNIID())
+			identityLabels := slices.Clone(ep.GetOpLabels())
+			require.Contains(t, identityLabels, interfaceSecurityGroupLabelString("jcloud-baseline"))
+			require.Contains(t, identityLabels, interfaceSecurityGroupLabelString(test.group))
+			require.NotContains(t, identityLabels, interfaceSecurityGroupLabelString(test.otherGroup))
+		})
+	}
+}
+
+func interfaceSecurityGroupLabelString(name string) string {
+	label := labels.InterfaceSecurityGroupLabel(name)
+	return label.String()
+}
+
 func newTestEndpointModel(id int, state State) *models.EndpointChangeRequest {
 	return &models.EndpointChangeRequest{
 		ID:    int64(id),

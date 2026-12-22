@@ -89,13 +89,16 @@ func TestNativeVPCMandatoryIdentityLabelsInWhitelistMode(t *testing.T) {
 	err := ParseLabelPrefixCfg(hivetest.Logger(t), []string{
 		"k8s:app",
 		labels.LabelSourceVNI + ":!.*",
+		labels.LabelSourceInterfaceSecurityGroups + ":!.*",
 		labels.LabelSourceReserved + ":!.*",
 	}, nil, "")
 	require.NoError(t, err)
 
+	sgLabel := labels.InterfaceSecurityGroupLabel("jcloud-sg-a")
 	input := labels.Labels{
 		"app":             labels.NewLabel("app", "web", labels.LabelSourceK8s),
 		labels.VNIKey:     labels.NewLabel(labels.VNIKey, "36", labels.LabelSourceVNI),
+		sgLabel.Key:       sgLabel,
 		labels.IDNameInit: labels.NewLabel(labels.IDNameInit, "", labels.LabelSourceReserved),
 		"other":           labels.NewLabel("other", "ignored", labels.LabelSourceK8s),
 	}
@@ -104,9 +107,29 @@ func TestNativeVPCMandatoryIdentityLabelsInWhitelistMode(t *testing.T) {
 	require.Contains(t, identityLabels, "app")
 	require.Contains(t, identityLabels, labels.VNIKey,
 		"the VNI label must remain an identity label in whitelist mode")
+	require.Contains(t, identityLabels, sgLabel.Key,
+		"per-interface security group labels must remain identity labels in whitelist mode")
 	require.Contains(t, identityLabels, labels.IDNameInit,
 		"reserved labels must remain identity labels in whitelist mode")
 	require.Contains(t, infoLabels, "other")
+}
+
+func TestKubernetesLabelCannotSpoofManagedNativeVPCIdentityLabels(t *testing.T) {
+	oldEnable := option.Config.EnableNativeVPC
+	t.Cleanup(func() { option.Config.EnableNativeVPC = oldEnable })
+	option.Config.EnableNativeVPC = true
+	require.NoError(t, ParseLabelPrefixCfg(hivetest.Logger(t), nil, nil, ""))
+
+	for _, key := range []string{
+		labels.VNIKey,
+		labels.InterfaceSecurityGroupLabelKey("jcloud-sg-a"),
+	} {
+		identityLabels, infoLabels := Filter(labels.Labels{
+			key: labels.NewLabel(key, "true", labels.LabelSourceK8s),
+		})
+		require.NotContains(t, identityLabels, key)
+		require.NotContains(t, infoLabels, key)
+	}
 }
 
 func TestDefaultFilterLabels(t *testing.T) {
@@ -353,16 +376,14 @@ func TestParseLabelPrefixCfgReservedLabelWarning(t *testing.T) {
 			}
 
 			// Run Filter() to confirm whether all reserved labels are
-			// considered identity labels with the given config.
+			// considered identity labels regardless of the configured warning.
 			gotIdentityLabels, _ := Filter(allReservedLabels)
+			require.Len(t, gotIdentityLabels, len(allReservedLabels),
+				"reserved labels must remain identity labels")
 
 			if tt.wantErrorLog {
-				require.NotEqual(t, len(allReservedLabels), len(gotIdentityLabels),
-					"false positive: test case is misconfigured, no reserved label was excluded")
 				assert.Contains(t, logs.String(), reservedLabelsMissing)
 			} else {
-				require.Len(t, gotIdentityLabels, len(allReservedLabels),
-					"false positive: test case is misconfigured, no reserved label was excluded")
 				assert.NotContains(t, logs.String(), reservedLabelsMissing)
 			}
 		})
