@@ -71,6 +71,7 @@ func NewEndpointFromChangeModel(p EndpointParams, dnsRulesAPI DNSRulesAPI, proxy
 	ep.K8sNamespace = model.K8sNamespace
 	ep.K8sUID = model.K8sUID
 	ep.isSecondaryInterface = model.IsSecondaryInterface
+	ep.VNIID = model.VniID
 
 	if model.Mac != "" {
 		m, err := mac.ParseMAC(model.Mac)

@@ -3244,6 +3244,18 @@
      - Derive the native routing CIDRs from the cluster-pool IPAM CIDRs when ipv4NativeRoutingCIDR / ipv6NativeRoutingCIDR are not explicitly set. Only effective with ipam.mode=cluster-pool and requires exactly one CIDR per enabled IP family in clusterPoolIPv4PodCIDRList / clusterPoolIPv6PodCIDRList.
      - bool
      - ``false``
+   * - :spelling:ignore:`nativeVPC`
+     - Native VPC mode configuration
+     - object
+     - ``{"enabled":false,"vniAnnotation":""}``
+   * - :spelling:ignore:`nativeVPC.enabled`
+     - Enable native VPC mode. When enabled, Cilium will use VNI+IP combination for endpoint conflict detection, allowing the same IP to exist in different VPCs.
+     - bool
+     - ``false``
+   * - :spelling:ignore:`nativeVPC.vniAnnotation`
+     - Pod annotation key that contains the VNI (Virtual Network Identifier) value. The annotation value must be a non-zero positive integer. This field is required when nativeVPC.enabled is true. Example: "your-cni.io/vni"
+     - string
+     - ``""``
    * - :spelling:ignore:`nodeIPAM.enabled`
      - Configure Node IPAM ref: https://docs.cilium.io/en/stable/network/node-ipam/
      - bool
