@@ -203,9 +203,6 @@ func (in *Config) deepEqual(other *Config) bool {
 	if in.EnableIPSec != other.EnableIPSec {
 		return false
 	}
-	if in.EgressIfbIfIndex != other.EgressIfbIfIndex {
-		return false
-	}
 	if in.EnableBandwidthManager != other.EnableBandwidthManager {
 		return false
 	}

@@ -14,9 +14,7 @@ import "github.com/cilium/cilium/pkg/datapath/types"
 type BPFLXC struct {
 	// Allow ICMP_FRAG_NEEDED messages when applying Network Policy.
 	AllowICMPFragNeeded bool `config:"allow_icmp_frag_needed"`
-	// Ifindex of the ifb device pacing the egress of chained endpoints.
-	BwmIfbIfIndex uint32 `config:"bwm_ifb_ifindex"`
-	// Cilium is chained with a generic-veth CNI plugin.
+	// Cilium is chained with a generic-veth CNI plugin (e.g. Kube-OVN).
 	CniChainingGenericVeth bool `config:"cni_chaining_generic_veth"`
 	// MTU of the device the bpf program is attached to.
 	DeviceMTU uint16 `config:"device_mtu"`
@@ -86,7 +84,6 @@ type BPFLXC struct {
 func NewBPFLXC(node Node) *BPFLXC {
 	return &BPFLXC{
 		AllowICMPFragNeeded:              false,
-		BwmIfbIfIndex:                    0,
 		CniChainingGenericVeth:           false,
 		DeviceMTU:                        0,
 		EnableARPResponder:               false,

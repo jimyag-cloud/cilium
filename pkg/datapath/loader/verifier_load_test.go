@@ -32,7 +32,6 @@ func baseLXCPermutations() *loadPermutationBuilder {
 		cfg := config.NewBPFLXC(*config.NewNode())
 		cfg.Node.TracingIPOptionType = 1
 		cfg.CniChainingGenericVeth = true
-		cfg.BwmIfbIfIndex = 1
 		return cfg
 	})
 	b.addOptions(

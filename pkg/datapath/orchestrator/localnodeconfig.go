@@ -72,7 +72,6 @@ func newLocalNodeConfig(
 	wgAgent wgTypes.Agent,
 	ipsecCfg ipsec.Config,
 	bandwidthManagerEnabled bool,
-	egressIfbIfIndex int,
 	connectorConfig connector.Config,
 	plugins plugin.Plugins,
 ) (config.Config, <-chan struct{}, error) {
@@ -196,7 +195,6 @@ func newLocalNodeConfig(
 		WireguardIfIndex:             wgIndex,
 		EnableIPSec:                  ipsecCfg.Enabled(),
 		EnableBandwidthManager:       bandwidthManagerEnabled,
-		EgressIfbIfIndex:             egressIfbIfIndex,
 		EncryptNode:                  daemon.EncryptNode,
 		EnableConntrackAccounting:    daemon.BPFConntrackAccounting,
 		IPv4PodSubnets:               cidr.NewCIDRSlice(daemon.IPv4PodSubnets),

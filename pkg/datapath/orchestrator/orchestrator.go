@@ -240,7 +240,6 @@ func (o *orchestrator) reconciler(ctx context.Context, health cell.Health) error
 			o.params.WgAgent,
 			o.params.IPsecConfig,
 			o.params.BandwidthManager.Enabled(),
-			o.params.BandwidthManager.EgressIfbIfIndex(),
 			o.params.ConnectorConfig,
 			o.params.PluginRegistry.Plugins(),
 		)
