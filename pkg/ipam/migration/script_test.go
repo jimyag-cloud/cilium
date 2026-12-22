@@ -44,6 +44,7 @@ import (
 	ipamOption "github.com/cilium/cilium/pkg/ipam/option"
 	"github.com/cilium/cilium/pkg/ipmasq"
 	k8sClientTest "github.com/cilium/cilium/pkg/k8s/client/testutils"
+	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
 	k8sTables "github.com/cilium/cilium/pkg/k8s/tables"
 	"github.com/cilium/cilium/pkg/k8s/watchers"
 	"github.com/cilium/cilium/pkg/mtu"
@@ -302,6 +303,9 @@ func (noopEndpointManager) RestoreEndpoint(*endpoint.Endpoint) error {
 }
 func (noopEndpointManager) UpdateReferences(*endpoint.Endpoint) error {
 	return nil
+}
+func (noopEndpointManager) MigrateEndpointVNI(*endpoint.Endpoint, *slim_corev1.Pod) bool {
+	return false
 }
 func (noopEndpointManager) RemoveEndpoint(*endpoint.Endpoint, endpoint.DeleteConfig) []error {
 	return nil

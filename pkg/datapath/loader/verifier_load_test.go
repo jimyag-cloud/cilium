@@ -28,6 +28,13 @@ func setBasePermutations(t *config.Node) {
 func baseLXCPermutations() *loadPermutationBuilder {
 	b := new(loadPermutationBuilder)
 	b.addConstructor(func() any { return config.NewBPFLXC(*config.NewNode()) })
+	b.addConstructor(func() any {
+		cfg := config.NewBPFLXC(*config.NewNode())
+		cfg.Node.TracingIPOptionType = 1
+		cfg.CniChainingGenericVeth = true
+		cfg.BwmIfbIfIndex = 1
+		return cfg
+	})
 	b.addOptions(
 		Always(func(t *config.BPFLXC, _ bool) {
 			setBasePermutations(&t.Node)

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 
+	fakebandwidth "github.com/cilium/cilium/pkg/datapath/linux/bandwidth/fake"
 	"github.com/cilium/cilium/pkg/datapath/linux/probes"
 	linuxrouting "github.com/cilium/cilium/pkg/datapath/linux/routing"
 	"github.com/cilium/cilium/pkg/datapath/linux/safenetlink"
@@ -86,6 +87,7 @@ func TestEndpointRestoreInitialization(t *testing.T) {
 			ep := &endpoint.Endpoint{ID: 123}
 			r := &endpointRestorer{
 				logger:                        log,
+				bandwidthManager:              &fakebandwidth.Manager{},
 				endpointManager:               publisher,
 				endpointAPIFence:              apiFence,
 				cacheStatus:                   cacheReady,
@@ -215,7 +217,7 @@ func TestPrivilegedRemoveStaleEPIfaces(t *testing.T) {
 				_, err = safenetlink.LinkByName(linkAttrs.Name)
 				assert.NoError(t, err)
 
-				restorer := &endpointRestorer{logger: hivetest.Logger(t)}
+				restorer := &endpointRestorer{logger: hivetest.Logger(t), bandwidthManager: &fakebandwidth.Manager{}}
 				err = restorer.clearStaleCiliumEndpointVeths()
 				assert.NoError(t, err)
 
@@ -286,7 +288,7 @@ func TestNeedsEndpointRoutingOnHost(t *testing.T) {
 			option.Config.IPAM = tt.ipam
 			option.Config.InstallUplinkRoutesForDelegatedIPAM = tt.installUplinkRoutesForDelegatedIPAM
 
-			r := &endpointRestorer{}
+			r := &endpointRestorer{bandwidthManager: &fakebandwidth.Manager{}}
 			require.Equal(t, tt.want, r.needsEndpointRoutingOnHost())
 		})
 	}
@@ -334,8 +336,9 @@ func TestPrivilegedConfigureRoutingInfoOnRestore(t *testing.T) {
 		}
 
 		restorer := &endpointRestorer{
-			logger:     hivetest.Logger(t),
-			mtuManager: &fake.MTU{},
+			logger:           hivetest.Logger(t),
+			mtuManager:       &fake.MTU{},
+			bandwidthManager: &fakebandwidth.Manager{},
 		}
 
 		// The endpoint was originally created (CNI ADD) while masquerading

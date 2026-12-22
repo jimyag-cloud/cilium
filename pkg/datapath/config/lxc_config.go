@@ -14,6 +14,10 @@ import "github.com/cilium/cilium/pkg/datapath/types"
 type BPFLXC struct {
 	// Allow ICMP_FRAG_NEEDED messages when applying Network Policy.
 	AllowICMPFragNeeded bool `config:"allow_icmp_frag_needed"`
+	// Ifindex of the ifb device pacing the egress of chained endpoints.
+	BwmIfbIfIndex uint32 `config:"bwm_ifb_ifindex"`
+	// Cilium is chained with a generic-veth CNI plugin.
+	CniChainingGenericVeth bool `config:"cni_chaining_generic_veth"`
 	// MTU of the device the bpf program is attached to.
 	DeviceMTU uint16 `config:"device_mtu"`
 	// Respond to ARP requests from local containers to resolve the default
@@ -80,12 +84,40 @@ type BPFLXC struct {
 }
 
 func NewBPFLXC(node Node) *BPFLXC {
-	return &BPFLXC{false, 0x0, false, false, false, false, false, false, false, false,
-		false, false, 0x0, cast[types.V4Addr]([]byte{0x0, 0x0, 0x0, 0x0}),
-		cast[types.V6Addr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),
-		0x0, 0x0, 0x0, false, 0x0,
-		cast[types.MACAddr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),
-		cast[types.V4Addr]([]byte{0x0, 0x0, 0x0, 0x0}),
-		cast[types.V6Addr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),
-		0x0, 0x0, false, 0x0, 0x0, 0x0, 0x0, 0x0, node}
+	return &BPFLXC{
+		AllowICMPFragNeeded:              false,
+		BwmIfbIfIndex:                    0,
+		CniChainingGenericVeth:           false,
+		DeviceMTU:                        0,
+		EnableARPResponder:               false,
+		EnableExtendedIPProtocols:        false,
+		EnableICMPRule:                   false,
+		EnableIPv4Fragments:              false,
+		EnableIPv6Fragments:              false,
+		EnableLRP:                        false,
+		EnableNetkit:                     false,
+		EnableNoServiceEndpointsRoutable: false,
+		EnablePolicyAccounting:           false,
+		EnableRemoteNodeMasquerade:       false,
+		EndpointID:                       0,
+		EndpointIPv4:                     cast[types.V4Addr]([]byte{0, 0, 0, 0}),
+		EndpointIPv6:                     cast[types.V6Addr]([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+		EndpointNetNSCookie:              0,
+		EphemeralMin:                     0,
+		HostEPID:                         0,
+		HybridRoutingEnabled:             false,
+		InterfaceIfIndex:                 0,
+		InterfaceMAC:                     cast[types.MACAddr]([]byte{0, 0, 0, 0, 0, 0, 0, 0}),
+		NATIPv4Masquerade:                cast[types.V4Addr]([]byte{0, 0, 0, 0}),
+		NATIPv6Masquerade:                cast[types.V6Addr]([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+		NativeVpcVni:                     0,
+		PolicyVerdictLogFilter:           0,
+		ProxyRedirectViaCiliumNet:        false,
+		RtInfo:                           0,
+		SecurityLabel:                    0,
+		TunnelPort:                       0,
+		TunnelProtocol:                   0,
+		VTEPMask:                         0,
+		Node:                             node,
+	}
 }

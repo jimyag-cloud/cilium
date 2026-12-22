@@ -73,10 +73,20 @@ type Manager interface {
 
 	UpdateIngressBandwidthLimit(endpointID uint16, bytesPerSecond uint64)
 	DeleteIngressBandwidthLimit(endpointID uint16)
+
+	// EgressIfbIfIndex returns the ifindex of the device pacing egress for a
+	// chained CNI, or 0 when pacing happens in cil_to_netdev.
+	EgressIfbIfIndex() int
+	// ReleaseEgressIfb removes an unused pacing device left by a previous run.
+	ReleaseEgressIfb()
 }
 
 type manager struct {
 	enabled bool
+
+	// ifbIfIndex is the pacing device of the chained-CNI path, 0 when
+	// unused. See ifb.go.
+	ifbIfIndex int
 
 	params bandwidthManagerParams
 
@@ -241,6 +251,21 @@ func (m *manager) probe() error {
 
 func (m *manager) init() error {
 	m.params.Log.Info("Setting up BPF bandwidth manager")
+
+	return m.setupPacing()
+}
+
+// setupPacing prepares whatever holds the pacing queue: the manager's own
+// device with a chained CNI, the node's devices otherwise.
+func (m *manager) setupPacing() error {
+	if m.egressViaIfb() {
+		if err := m.setupIfb(); err != nil {
+			m.params.Log.Error("Cannot pace the egress of chained endpoints, their egress bandwidth limits will not be applied",
+				logfields.Error, err,
+				logfields.Device, IfbDevice)
+		}
+		return nil
+	}
 
 	if err := setBaselineSysctls(m.params); err != nil {
 		return fmt.Errorf("failed to set sysctl needed by BPF bandwidth manager: %w", err)

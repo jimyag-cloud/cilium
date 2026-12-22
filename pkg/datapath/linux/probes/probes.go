@@ -699,6 +699,20 @@ func ExecuteHeaderProbes(logger *slog.Logger) *FeatureProbes {
 		ProgramHelpers: make(map[ProgramHelper]bool),
 	}
 
+	progHelpers := []ProgramHelper{
+		// common probes
+		{ebpf.CGroupSock, asm.FnSetRetval},
+
+		// xdp related probes
+		{ebpf.XDP, asm.FnXdpGetBuffLen},
+		{ebpf.XDP, asm.FnXdpLoadBytes},
+		{ebpf.XDP, asm.FnXdpStoreBytes},
+		{ebpf.SchedCLS, asm.FnSkbSetTstamp},
+	}
+	for _, ph := range progHelpers {
+		probes.ProgramHelpers[ph] = (HaveProgramHelper(logger, ph.Program, ph.Helper) == nil)
+	}
+
 	return &probes
 }
 
@@ -711,7 +725,9 @@ func writeCommonHeader(writer io.Writer, probes *FeatureProbes) error {
 
 // writeSkbHeader defines macros for bpf/include/bpf/features_skb.h
 func writeSkbHeader(writer io.Writer, probes *FeatureProbes) error {
-	featuresSkb := map[string]bool{}
+	featuresSkb := map[string]bool{
+		"HAVE_SKB_SET_TSTAMP": probes.ProgramHelpers[ProgramHelper{ebpf.SchedCLS, asm.FnSkbSetTstamp}],
+	}
 
 	return writeFeatureHeader(writer, featuresSkb, false)
 }

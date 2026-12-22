@@ -23,6 +23,7 @@ import (
 
 	"github.com/cilium/cilium/daemon/cmd/legacy"
 	"github.com/cilium/cilium/pkg/datapath/connector"
+	"github.com/cilium/cilium/pkg/datapath/linux/bandwidth"
 	ipsec "github.com/cilium/cilium/pkg/datapath/linux/ipsec/types"
 	linuxrouting "github.com/cilium/cilium/pkg/datapath/linux/routing"
 	"github.com/cilium/cilium/pkg/datapath/linux/safenetlink"
@@ -100,6 +101,7 @@ type endpointRestorerParams struct {
 	EndpointAPIFence    endpointapi.Fence
 	DNSProxyPromise     promise.Promise[bootstrap.DNSProxyInitialized]
 	IPSecAgent          ipsec.Agent
+	BandwidthManager    bandwidth.Manager
 	IPAMManager         *ipam.IPAM
 	MTUManager          mtu.MTU
 	CacheStatus         k8sSynced.CacheStatus
@@ -120,6 +122,7 @@ type endpointRestorer struct {
 	endpointMetadata    endpointmetadata.EndpointMetadataFetcher
 	endpointAPIFence    endpointapi.Fence
 	ipSecAgent          ipsec.Agent
+	bandwidthManager    bandwidth.Manager
 	ipamManager         *ipam.IPAM
 	mtuManager          mtu.MTU
 	lxcMap              lxcmap.Map
@@ -149,6 +152,7 @@ func newEndpointRestorer(params endpointRestorerParams) *endpointRestorer {
 		endpointMetadata:    params.EndpointMetadata,
 		endpointAPIFence:    params.EndpointAPIFence,
 		ipSecAgent:          params.IPSecAgent,
+		bandwidthManager:    params.BandwidthManager,
 		ipamManager:         params.IPAMManager,
 		mtuManager:          params.MTUManager,
 		lxcMap:              params.LXCMap,
@@ -719,6 +723,12 @@ func (r *endpointRestorer) handleRestoredEndpointsRegeneration(endpoints []*endp
 		logfields.Failed, failed,
 		logfields.Total, total,
 	)
+	// Every restored endpoint now runs a program built for this
+	// configuration. One that failed still runs the previous one, which may
+	// redirect its egress to the pacing device.
+	if failed == 0 {
+		r.bandwidthManager.ReleaseEgressIfb()
+	}
 	close(r.endpointRegenerateComplete)
 }
 

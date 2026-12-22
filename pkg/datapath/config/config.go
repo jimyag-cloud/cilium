@@ -223,6 +223,12 @@ type Config struct {
 	// EnableIPSec enables IPSec routes
 	EnableIPSec bool
 
+	// EnableBandwidthManager enables EDT pacing for pod traffic.
+	EnableBandwidthManager bool
+
+	// EgressIfbIfIndex is the pacing device for chained CNI egress.
+	EgressIfbIfIndex int
+
 	// EncryptNode enables encrypting NodeIP traffic
 	EncryptNode bool
 

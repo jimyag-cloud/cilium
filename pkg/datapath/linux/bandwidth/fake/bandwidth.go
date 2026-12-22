@@ -28,6 +28,10 @@ func (fbm *Manager) DeleteEndpointBandwidthLimit(epID uint16) error {
 func (fbm *Manager) Enabled() bool {
 	return false
 }
+func (fbm *Manager) EgressIfbIfIndex() int {
+	return 0
+}
+func (fbm *Manager) ReleaseEgressIfb() {}
 func (fbm *Manager) ResetQueues() bool {
 	return false
 }
