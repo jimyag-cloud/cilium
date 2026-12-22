@@ -98,6 +98,7 @@ cilium endpoint ipaddress and ID
 | ----- | ---- | ----- | ----------- |
 | id | [uint64](#uint64) |  |  |
 | ip | [bytes](#bytes) | repeated |  |
+| vni | [uint32](#uint32) |  | Native-vpc VNI of the endpoint; zero means non-VPC |
 
 
 
@@ -119,6 +120,7 @@ FQDN-IP mapping goalstate sent from SDP to agent
 | source_ip | [bytes](#bytes) |  | IP address of the client making the DNS request |
 | response_code | [uint32](#uint32) |  | DNS Response code as specified in RFC2316 |
 | metrics_data | [MetricsData](#standalonednsproxy-MetricsData) |  | Metrics and access logging data collected by the standalone DNS proxy. |
+| vni | [uint32](#uint32) |  | Native-vpc VNI of the source endpoint; zero means non-VPC |
 
 
 

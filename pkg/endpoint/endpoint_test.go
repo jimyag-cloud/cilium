@@ -55,6 +55,7 @@ import (
 	"github.com/cilium/cilium/pkg/testutils"
 	testcompute "github.com/cilium/cilium/pkg/testutils/compute"
 	testidentity "github.com/cilium/cilium/pkg/testutils/identity"
+	testipcache "github.com/cilium/cilium/pkg/testutils/ipcache"
 	testpolicy "github.com/cilium/cilium/pkg/testutils/policy"
 	ciliumTypes "github.com/cilium/cilium/pkg/types"
 	"github.com/cilium/cilium/pkg/u8proto"
@@ -206,6 +207,7 @@ func TestEndpointStatus(t *testing.T) {
 
 func createEndpointParams(tb testing.TB, o endpoint.Orchestrator, r policy.PolicyRepository, fetcher compute.PolicyRecomputer) EndpointParams {
 	logger := hivetest.Logger(tb)
+	ipc := testipcache.NewMockIPCache()
 	return EndpointParams{
 		Logger:           logger,
 		EPBuildQueue:     &MockEndpointBuildQueue{},
@@ -222,6 +224,7 @@ func createEndpointParams(tb testing.TB, o endpoint.Orchestrator, r policy.Polic
 		KVStoreSynchronizer: ipcache.NewIPIdentitySynchronizer(
 			logger,
 			kvstore.SetupDummy(tb, kvstore.DisabledBackendName),
+			ipc,
 		),
 	}
 }
@@ -494,6 +497,141 @@ func TestApplySourceIPVerificationResetsToGlobalDefault(t *testing.T) {
 	require.True(t, changed, "Should return true when value changes from Disabled to Enabled (global default)")
 	require.Equal(t, option.OptionEnabled, ep.Options.GetValue(option.SourceIPVerification),
 		"Invalid annotation should reset to global default (Enabled)")
+}
+
+func TestSyncVNIFromPodAnnotation(t *testing.T) {
+	// Save original config and restore after test.
+	oldEnable := option.Config.EnableNativeVPC
+	oldAnnot := option.Config.NativeVPCVNIAnnotation
+	t.Cleanup(func() {
+		option.Config.EnableNativeVPC = oldEnable
+		option.Config.NativeVPCVNIAnnotation = oldAnnot
+	})
+	option.Config.EnableNativeVPC = true
+	option.Config.NativeVPCVNIAnnotation = "ovn.kubernetes.io/tunnel_key"
+
+	// A zero-value Endpoint is enough: SyncVNIFromPodAnnotation only touches
+	// option.Config and e.VNIID under the (zero-value usable) mutex.
+	newEndpoint := func() *Endpoint { return &Endpoint{} }
+
+	podWith := func(vni string, hostNetwork bool) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "test-pod",
+				Namespace:   "default",
+				Annotations: map[string]string{"ovn.kubernetes.io/tunnel_key": vni},
+			},
+			Spec: corev1.PodSpec{HostNetwork: hostNetwork},
+		}
+	}
+
+	t.Run("annotation present updates VNI", func(t *testing.T) {
+		ep := newEndpoint()
+		require.True(t, ep.SyncVNIFromPodAnnotation(podWith("36", false)))
+		require.Equal(t, uint64(36), ep.GetVNIID())
+	})
+
+	t.Run("same value is a no-op", func(t *testing.T) {
+		ep := newEndpoint()
+		ep.VNIID = 36
+		require.False(t, ep.SyncVNIFromPodAnnotation(podWith("36", false)))
+		require.Equal(t, uint64(36), ep.GetVNIID())
+	})
+
+	t.Run("missing annotation keeps the last known VNI", func(t *testing.T) {
+		ep := newEndpoint()
+		ep.logger.Store(hivetest.Logger(t))
+		ep.VNIID = 36
+		require.False(t, ep.SyncVNIFromPodAnnotation(&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default", Annotations: map[string]string{}},
+		}))
+		require.Equal(t, uint64(36), ep.GetVNIID(),
+			"downgrading to the plain scheme would merge the endpoint with the same IP in another VPC")
+	})
+
+	t.Run("missing annotation with VNI 0 is a no-op", func(t *testing.T) {
+		ep := newEndpoint()
+		require.False(t, ep.SyncVNIFromPodAnnotation(&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default", Annotations: map[string]string{}},
+		}))
+		require.Zero(t, ep.GetVNIID())
+	})
+
+	for _, broken := range []string{"0", "abc", "16777216"} {
+		t.Run("broken annotation "+broken+" keeps the last known VNI", func(t *testing.T) {
+			ep := newEndpoint()
+			ep.logger.Store(hivetest.Logger(t))
+			ep.VNIID = 36
+			require.False(t, ep.SyncVNIFromPodAnnotation(podWith(broken, false)))
+			require.Equal(t, uint64(36), ep.GetVNIID(),
+				"a broken tunnel_key is reported, but must not merge the endpoint into the plain scope")
+		})
+
+		t.Run("broken annotation "+broken+" on a fresh endpoint stays native", func(t *testing.T) {
+			ep := newEndpoint()
+			ep.logger.Store(hivetest.Logger(t))
+			require.False(t, ep.SyncVNIFromPodAnnotation(podWith(broken, false)))
+			require.Zero(t, ep.GetVNIID())
+		})
+	}
+
+	t.Run("hostNetwork pod resolves to native scheme without error", func(t *testing.T) {
+		ep := newEndpoint()
+		ep.logger.Store(hivetest.Logger(t))
+		ep.VNIID = 36
+		require.True(t, ep.SyncVNIFromPodAnnotation(podWith("36", true)),
+			"hostNetwork is an authoritative not-in-any-VPC signal and may reset the scope")
+		require.Zero(t, ep.GetVNIID())
+	})
+
+	t.Run("native-vpc disabled is a no-op", func(t *testing.T) {
+		option.Config.EnableNativeVPC = false
+		defer func() { option.Config.EnableNativeVPC = true }()
+		ep := newEndpoint()
+		ep.VNIID = 36
+		require.False(t, ep.SyncVNIFromPodAnnotation(podWith("17", false)))
+		require.Equal(t, uint64(36), ep.GetVNIID())
+	})
+}
+
+// TestVNILabelRemovalOnVNIReset simulates the metadataResolver branch taken
+// when the native-vpc VNI drops to 0 (annotation removed, or zero/invalid per
+// the SyncVNIFromPodAnnotation decision table): the stale VNI identity label
+// must be fully removed from the identity labels - not moved to Disabled
+// (ModifyIdentityLabels semantics, which would block a later VNI 0->36
+// recovery via UpdateLabels) - and the identity revision must advance so the
+// endpoint is re-resolved without the VNI label.
+func TestVNILabelRemovalOnVNIReset(t *testing.T) {
+	ep := &Endpoint{
+		labels: labels.NewOpLabels(),
+	}
+	ep.logger.Store(hivetest.Logger(t))
+	ep.labels.OrchestrationIdentity[labels.VNIKey] = labels.NewLabel(labels.VNIKey, "36", labels.LabelSourceVNI)
+
+	ep.unconditionalLock()
+	rev := ep.replaceIdentityLabels(labels.LabelSourceVNI, labels.Labels{})
+	ep.unlock()
+
+	require.NotZero(t, rev, "removing the VNI label must bump the identity revision")
+	_, ok := ep.labels.OrchestrationIdentity[labels.VNIKey]
+	require.False(t, ok, "VNI label must be removed from the identity labels")
+	require.NotContains(t, ep.labels.Disabled, labels.VNIKey,
+		"removal must not disable the label; a later VNI 0->36 recovery must be able to re-inject it")
+}
+
+func TestLegacyVPCLabelRemoval(t *testing.T) {
+	ep := &Endpoint{labels: labels.NewOpLabels()}
+	ep.logger.Store(hivetest.Logger(t))
+	ep.labels.OrchestrationIdentity["vpc"] = labels.NewLabel("vpc", "36", legacyVPCLabelSource)
+
+	ep.unconditionalLock()
+	rev := ep.replaceIdentityLabels(legacyVPCLabelSource, labels.Labels{})
+	ep.unlock()
+
+	require.NotZero(t, rev)
+	_, ok := ep.labels.OrchestrationIdentity["vpc"]
+	require.False(t, ok, "legacy vpc:vpc=<vni> label must be removed during upgrade")
+	require.NotContains(t, ep.labels.Disabled, "vpc")
 }
 
 func TestEndpointUpdateLabels(t *testing.T) {
@@ -1505,7 +1643,7 @@ func TestMetadataResolver(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s (restored=%t)", tt.name, restored), func(t *testing.T) {
 				model := newTestEndpointModel(100, StateWaitingForIdentity)
-				kvstoreSync := ipcache.NewIPIdentitySynchronizer(logger, kvstore.SetupDummy(t, kvstore.DisabledBackendName))
+				kvstoreSync := ipcache.NewIPIdentitySynchronizer(logger, kvstore.SetupDummy(t, kvstore.DisabledBackendName), testipcache.NewMockIPCache())
 				p := createEndpointParams(t, s.orchestrator, s.repo, s.fetcher)
 				p.KVStoreSynchronizer = kvstoreSync
 				ep, err := NewEndpointFromChangeModel(p, nil, &FakeEndpointProxy{}, model, nil)
@@ -1704,4 +1842,86 @@ func TestComputeCIDRLabelsAfterRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, podIP, restoredEP.IPv4)
 	require.Equal(t, expected, restoredEP.computeCIDRLabelsRLocked())
+}
+
+// TestRestoreVNIRespectsMode pins the lifecycle contract for a mode
+// downgrade: a serialized VNI is only restored while native-vpc is enabled.
+// Restoring it with the mode off would leave the endpoint half configured -
+// VNI-scoped identifiers and ipcache keys and a non-zero
+// CONFIG(native_vpc_vni), but no VNI-scoped ipcache map to write to - so peers
+// would resolve it as world.
+func TestRestoreVNIRespectsMode(t *testing.T) {
+	prev := option.Config.EnableNativeVPC
+	t.Cleanup(func() { option.Config.EnableNativeVPC = prev })
+
+	serialized := &serializableEndpoint{VNIID: 36}
+
+	option.Config.EnableNativeVPC = true
+	ep := &Endpoint{}
+	ep.fromSerializedEndpoint(serialized)
+	require.Equal(t, uint64(36), ep.VNIID, "the VNI must survive a restart in native-vpc mode")
+
+	option.Config.EnableNativeVPC = false
+	ep = &Endpoint{}
+	ep.fromSerializedEndpoint(serialized)
+	require.Zero(t, ep.VNIID, "a mode downgrade must return the endpoint to the plain scheme")
+}
+
+// TestSyncVNIFromPodAnnotationScopeChange pins that an endpoint keeps the VPC
+// it was admitted with.
+//
+// The re-read on restore exists so that an endpoint which never had a scope can
+// take one once kube-ovn has written the annotation. Moving an endpoint from
+// one VPC to another is a different operation: the identity label, the numeric
+// identity, the CiliumEndpoint annotation other nodes read and the loaded
+// datapath configuration all derive from the VNI and none of them is re-derived
+// here, so adopting the new scope would publish the address in a VPC while the
+// endpoint's identity still claims another one - the address then exists in
+// both.
+func TestSyncVNIFromPodAnnotationScopeChange(t *testing.T) {
+	prev := option.Config.EnableNativeVPC
+	prevAnn := option.Config.NativeVPCVNIAnnotation
+	option.Config.EnableNativeVPC = true
+	option.Config.NativeVPCVNIAnnotation = "ovn.kubernetes.io/tunnel_key"
+	t.Cleanup(func() {
+		option.Config.EnableNativeVPC = prev
+		option.Config.NativeVPCVNIAnnotation = prevAnn
+	})
+
+	pod := func(vni string, hostNetwork bool) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "p",
+				Namespace:   "ns",
+				Annotations: map[string]string{"ovn.kubernetes.io/tunnel_key": vni},
+			},
+			Spec: corev1.PodSpec{HostNetwork: hostNetwork},
+		}
+	}
+
+	newEP := func() *Endpoint { return &Endpoint{} }
+
+	t.Run("first scope is taken", func(t *testing.T) {
+		ep := newEP()
+		ep.logger.Store(hivetest.Logger(t))
+		require.True(t, ep.SyncVNIFromPodAnnotation(pod("9", false)))
+		require.Equal(t, uint64(9), ep.GetVNIID())
+	})
+
+	t.Run("a different scope is refused", func(t *testing.T) {
+		ep := newEP()
+		ep.logger.Store(hivetest.Logger(t))
+		ep.VNIID = 9
+		require.False(t, ep.SyncVNIFromPodAnnotation(pod("99", false)),
+			"the endpoint must not be moved between VPCs by an annotation alone")
+		require.Equal(t, uint64(9), ep.GetVNIID())
+	})
+
+	t.Run("the same scope is not a change", func(t *testing.T) {
+		ep := newEP()
+		ep.logger.Store(hivetest.Logger(t))
+		ep.VNIID = 9
+		require.False(t, ep.SyncVNIFromPodAnnotation(pod("9", false)))
+		require.Equal(t, uint64(9), ep.GetVNIID())
+	})
 }

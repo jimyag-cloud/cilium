@@ -27,6 +27,7 @@ import (
 	"github.com/cilium/cilium/pkg/labels"
 	"github.com/cilium/cilium/pkg/lock"
 	"github.com/cilium/cilium/pkg/maps/ctmap"
+	"github.com/cilium/cilium/pkg/node"
 	"github.com/cilium/cilium/pkg/option"
 	"github.com/cilium/cilium/pkg/policy"
 	"github.com/cilium/cilium/pkg/policy/api"
@@ -35,6 +36,7 @@ import (
 	"github.com/cilium/cilium/pkg/revert"
 	testcompute "github.com/cilium/cilium/pkg/testutils/compute"
 	testidentity "github.com/cilium/cilium/pkg/testutils/identity"
+	testipcache "github.com/cilium/cilium/pkg/testutils/ipcache"
 	testpolicy "github.com/cilium/cilium/pkg/testutils/policy"
 	fakewireguard "github.com/cilium/cilium/pkg/wireguard/fake"
 )
@@ -261,9 +263,11 @@ func newUpdatePolicyMapsTestEndpoint(t *testing.T, mgr *endpointManager, repo po
 		WgConfig:        &fakewireguard.Config{},
 		CTMapGC:         ctmap.NewFakeGCRunner(),
 		Allocator:       testidentity.NewMockIdentityAllocator(nil),
+		LocalNodeStore:  node.NewTestLocalNodeStore(node.LocalNode{}),
 		KVStoreSynchronizer: ipcache.NewIPIdentitySynchronizer(
 			hivetest.Logger(t),
 			kvstore.SetupDummy(t, kvstore.DisabledBackendName),
+			testipcache.NewMockIPCache(),
 		),
 	}, nil, proxy, model, nil)
 	require.NoError(t, err)

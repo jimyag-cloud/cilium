@@ -50,6 +50,10 @@ type LoadTimeConfig interface {
 	GetIfIndex() int
 	GetEndpointNetNsCookie() uint64
 
+	// GetVNIID returns the native-vpc VNI of the endpoint. A zero value means
+	// the endpoint uses the native (non-VPC) scheme.
+	GetVNIID() uint64
+
 	// GetPolicyVerdictLogFilter returns the PolicyVerdictLogFilter for the endpoint
 	GetPolicyVerdictLogFilter() uint32
 

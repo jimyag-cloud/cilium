@@ -739,6 +739,18 @@ var CiliumXDSConfigSource = &envoy_config_core.ConfigSource{
 // implemented by Cilium.
 var ErrNilPolicy = errors.New("nil EndpointPolicy")
 
+// vpcEndpointPolicy refuses L7 policies for native-vpc endpoints because the
+// proxy identifies endpoints by address, which overlapping VPC subnets make
+// ambiguous.
+func vpcEndpointPolicy(vni, epID uint64, needsEnvoy bool) (error, revert.RevertFunc, revert.FinalizeFunc) {
+	if needsEnvoy {
+		return fmt.Errorf("native-vpc: refusing L7 policy for endpoint %d in VPC %d: "+
+			"the proxy identifies endpoints by address, which overlapping VPC subnets make ambiguous",
+			epID, vni), nil, nil
+	}
+	return nil, func() error { return nil }, func() {}
+}
+
 // UpdateNetworkPolicy returns nil revert/finalize funcs with synchronous errors.
 func (s *xdsServer) UpdateNetworkPolicy(ctx context.Context, ep endpoint.EndpointUpdater, epp *policy.EndpointPolicy, wg *completion.WaitGroup,
 ) (error, revert.RevertFunc, revert.FinalizeFunc) {
@@ -765,6 +777,10 @@ func (s *xdsServer) UpdateNetworkPolicy(ctx context.Context, ep endpoint.Endpoin
 	// Error out if the selectors are no longer valid
 	if !selectors.IsValid() {
 		return policy.ErrStaleSelectors, nil, nil
+	}
+
+	if vni := ep.GetVNIID(); vni != 0 {
+		return vpcEndpointPolicy(vni, ep.GetID(), epp.SelectorPolicy.L4Policy.HasEnvoyRedirect())
 	}
 
 	s.mutex.Lock()

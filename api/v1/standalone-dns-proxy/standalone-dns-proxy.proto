@@ -52,6 +52,7 @@ message FQDNMapping {
     bytes source_ip = 5; // IP address of the client making the DNS request
     uint32 response_code = 6; // DNS Response code as specified in RFC2316
     MetricsData metrics_data = 7; // Metrics and access logging data collected by the standalone DNS proxy.
+    uint32 vni = 8; // Native-vpc VNI of the source endpoint; zero means non-VPC
 }
 
 // ProxyErrorType classifies the error that occurred during DNS proxy
@@ -147,6 +148,7 @@ message IdentityToEndpointMapping {
 message EndpointInfo {
     uint64 id = 1;
     repeated bytes ip = 2;
+    uint32 vni = 3; // Native-vpc VNI of the endpoint; zero means non-VPC
 }
 
 // Cilium Identity ID to IP prefix mapping

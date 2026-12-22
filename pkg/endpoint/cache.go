@@ -46,6 +46,7 @@ type epInfoCache struct {
 	parentIfIndex          int
 	netNsCookie            uint64
 	rtInfo                 uint32
+	vniID                  uint64
 	properties             map[string]any
 	k8sNamespace           string
 	k8sPodName             string
@@ -72,6 +73,7 @@ func (e *Endpoint) createEpInfoCache(epdir string) *epInfoCache {
 			ipv4:         e.IPv4Address(),
 			ipv6:         e.IPv6Address(),
 			atHostNS:     true,
+			vniID:        e.GetVNIID(),
 			properties:   maps.Clone(e.properties),
 			k8sNamespace: e.GetK8sNamespace(),
 			k8sPodName:   e.GetK8sPodName(),
@@ -100,6 +102,7 @@ func (e *Endpoint) createEpInfoCache(epdir string) *epInfoCache {
 		parentIfIndex:          e.parentIfIndex,
 		netNsCookie:            e.NetNsCookie,
 		rtInfo:                 e.rtInfo,
+		vniID:                  e.GetVNIID(),
 		properties:             maps.Clone(e.properties),
 		k8sNamespace:           e.GetK8sNamespace(),
 		k8sPodName:             e.GetK8sPodName(),
@@ -115,6 +118,10 @@ func (ep *epInfoCache) GetRTInfo() (uint32, endpoint.RTInfoEncoding) {
 
 func (ep *epInfoCache) GetIfIndex() int {
 	return ep.ifIndex
+}
+
+func (ep *epInfoCache) GetVNIID() uint64 {
+	return ep.vniID
 }
 
 func (ep *epInfoCache) GetParentIfIndex() int {

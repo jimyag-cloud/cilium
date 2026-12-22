@@ -1726,6 +1726,10 @@ func (m *mockEndpointInfoSource) GetID() uint64 {
 	return 40
 }
 
+func (m *mockEndpointInfoSource) GetVNIID() uint64 {
+	return 0
+}
+
 func (m *mockEndpointInfoSource) GetIPv4Address() string {
 	return "127.0.0.1"
 }
@@ -1752,6 +1756,7 @@ type testableEndpointUpdater struct {
 }
 
 func (m *testableEndpointUpdater) GetID() uint64          { return m.id }
+func (m *testableEndpointUpdater) GetVNIID() uint64       { return 0 }
 func (m *testableEndpointUpdater) GetIPv4Address() string { return m.ipv4 }
 func (m *testableEndpointUpdater) GetIPv6Address() string { return m.ipv6 }
 func (m *testableEndpointUpdater) GetPolicyNames() []string {

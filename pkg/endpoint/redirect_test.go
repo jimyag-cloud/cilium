@@ -34,6 +34,7 @@ import (
 	"github.com/cilium/cilium/pkg/testutils"
 	testcompute "github.com/cilium/cilium/pkg/testutils/compute"
 	testidentity "github.com/cilium/cilium/pkg/testutils/identity"
+	testipcache "github.com/cilium/cilium/pkg/testutils/ipcache"
 	testpolicy "github.com/cilium/cilium/pkg/testutils/policy"
 	fakewireguard "github.com/cilium/cilium/pkg/wireguard/fake"
 )
@@ -177,6 +178,7 @@ const (
 
 func (s *RedirectSuite) createTestEndpointParams(tb testing.TB) EndpointParams {
 	logger := hivetest.Logger(tb)
+	ipc := testipcache.NewMockIPCache()
 	return EndpointParams{
 		Logger:          logger,
 		EPBuildQueue:    &MockEndpointBuildQueue{},
@@ -189,15 +191,17 @@ func (s *RedirectSuite) createTestEndpointParams(tb testing.TB) EndpointParams {
 		CTMapGC:         ctmap.NewFakeGCRunner(),
 		Allocator:       testidentity.NewMockIdentityAllocator(nil),
 		LocalNodeStore:  &fakeNodeGetter{},
+		KVStoreSynchronizer: ipcache.NewIPIdentitySynchronizer(
+			logger,
+			kvstore.SetupDummy(tb, kvstore.DisabledBackendName),
+			ipc,
+		),
 	}
 }
 
 func (s *RedirectSuite) NewTestEndpoint(t *testing.T) *Endpoint {
-	logger := hivetest.Logger(t)
 	model := newTestEndpointModel(12345, StateRegenerating)
-	kvstoreSync := ipcache.NewIPIdentitySynchronizer(logger, kvstore.SetupDummy(t, kvstore.DisabledBackendName))
 	p := s.createTestEndpointParams(t)
-	p.KVStoreSynchronizer = kvstoreSync
 	ep, err := NewEndpointFromChangeModel(p, nil, s.rsp, model, nil)
 	require.NoError(t, err)
 

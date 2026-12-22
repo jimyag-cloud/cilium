@@ -51,6 +51,7 @@ import (
 	"github.com/cilium/cilium/pkg/promise"
 	testcertificatemanager "github.com/cilium/cilium/pkg/testutils/certificatemanager"
 	testidentity "github.com/cilium/cilium/pkg/testutils/identity"
+	testipcache "github.com/cilium/cilium/pkg/testutils/ipcache"
 	testmonitor "github.com/cilium/cilium/pkg/testutils/monitor"
 	testpolicy "github.com/cilium/cilium/pkg/testutils/policy"
 )
@@ -121,7 +122,7 @@ func newTestFixture(t testing.TB, log *slog.Logger, certMgr certificatemanager.C
 						PolicyFetcher:       f.computer,
 						Allocator:           f.allocator,
 						CTMapGC:             ctmap.NewFakeGCRunner(),
-						KVStoreSynchronizer: ipcache.NewIPIdentitySynchronizer(log, kvstore.SetupDummy(t, kvstore.DisabledBackendName)),
+						KVStoreSynchronizer: ipcache.NewIPIdentitySynchronizer(log, kvstore.SetupDummy(t, kvstore.DisabledBackendName), testipcache.NewMockIPCache()),
 						LocalNodeStore:      node.NewTestLocalNodeStore(node.LocalNode{}),
 						LxcMap:              &fakeLXCMap{},
 					},

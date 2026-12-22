@@ -13,12 +13,14 @@ import (
 	"strings"
 
 	"github.com/cilium/cilium/pkg/bpf"
+	"github.com/cilium/cilium/pkg/datapath/linux/bandwidth"
 	"github.com/cilium/cilium/pkg/kpr"
 	"github.com/cilium/cilium/pkg/loadbalancer"
 	lbmaps "github.com/cilium/cilium/pkg/loadbalancer/maps"
 	"github.com/cilium/cilium/pkg/logging/logfields"
 	"github.com/cilium/cilium/pkg/maps/callsmap"
 	"github.com/cilium/cilium/pkg/maps/cidrmap"
+	ipcachemap "github.com/cilium/cilium/pkg/maps/ipcache"
 	"github.com/cilium/cilium/pkg/maps/ipmasq"
 	"github.com/cilium/cilium/pkg/maps/policymap"
 	"github.com/cilium/cilium/pkg/option"
@@ -54,6 +56,7 @@ type DisabledMapsHook func() []string
 type MapSweeper struct {
 	logger *slog.Logger
 	endpointManager
+	bwManager         bandwidth.Manager
 	lbConfig          loadbalancer.Config
 	kprCfg            kpr.KPRConfig
 	disabledMapsHooks []DisabledMapsHook
@@ -61,10 +64,11 @@ type MapSweeper struct {
 
 // newMapSweeper creates an object that walks map paths and garbage-collects
 // them.
-func newMapSweeper(logger *slog.Logger, g endpointManager, lbConfig loadbalancer.Config, kprCfg kpr.KPRConfig) *MapSweeper {
+func newMapSweeper(logger *slog.Logger, g endpointManager, bwManager bandwidth.Manager, lbConfig loadbalancer.Config, kprCfg kpr.KPRConfig) *MapSweeper {
 	return &MapSweeper{
 		logger:          logger,
 		endpointManager: g,
+		bwManager:       bwManager,
 		lbConfig:        lbConfig,
 		kprCfg:          kprCfg,
 	}
@@ -208,6 +212,18 @@ func (ms *MapSweeper) RemoveDisabledMaps() {
 
 	if !option.Config.EnableIPv6FragmentsTracking {
 		maps = append(maps, "cilium_ipv6_frag_datagrams")
+	}
+
+	if !ms.bwManager.Enabled() {
+		maps = append(maps, "cilium_throttle")
+	}
+
+	if !option.Config.EnableNativeVPC {
+		// The VNI-scoped ipcache only exists in native-vpc mode. Remove a stale
+		// pin left behind by a previous run with the mode enabled, so that a
+		// later re-enable starts from a clean map instead of inheriting entries
+		// of a previous VPC topology.
+		maps = append(maps, ipcachemap.VniName)
 	}
 
 	if !option.Config.UnsafeDaemonConfigOption.EnableHealthDatapath {

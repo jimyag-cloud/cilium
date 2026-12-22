@@ -42,6 +42,11 @@ func (m *messageHandler) NotifyOnDNSMsg(lookupTime time.Time, ep *endpoint.Endpo
 
 	errorType, errorMessage := classifyProxyError(stat)
 
+	var vni uint32
+	if ep != nil {
+		vni = uint32(ep.GetVNIID())
+	}
+
 	message := &pb.FQDNMapping{
 		Fqdn:           details.QName,
 		RecordIp:       ips,
@@ -49,6 +54,7 @@ func (m *messageHandler) NotifyOnDNSMsg(lookupTime time.Time, ep *endpoint.Endpo
 		SourceIp:       []byte(sourceIP),
 		SourceIdentity: sourceIdentity,
 		ResponseCode:   uint32(details.RCode),
+		Vni:            vni,
 		MetricsData: &pb.MetricsData{
 			ProcessingStats: &pb.ProcessingStats{
 				TotalTimeNs:            stat.TotalTime.Total().Nanoseconds(),

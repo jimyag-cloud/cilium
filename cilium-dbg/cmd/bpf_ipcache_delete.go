@@ -11,13 +11,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cilium/cilium/pkg/common"
-	"github.com/cilium/cilium/pkg/maps/ipcache"
 )
 
 func init() {
 	BPFIPCacheCmd.AddCommand(bpfIPCacheDeleteCmd)
 
 	bpfIPCacheDeleteCmd.PersistentFlags().Uint16("clusterid", 0, "Cluster ID")
+	bpfIPCacheDeleteCmd.PersistentFlags().Uint32("vni", 0, "native-vpc VNI of the entry (0 = the unscoped ipcache)")
 }
 
 var bpfIPCacheDeleteCmd = &cobra.Command{
@@ -43,8 +43,8 @@ var bpfIPCacheDeleteCmd = &cobra.Command{
 			Usagef(cmd, "Invalid prefix address. "+usage)
 		}
 
-		key := ipcache.NewKey(prefix, clusterID)
-		if err := ipcache.IPCacheMap(nil).Delete(&key); err != nil {
+		m, key := ipcacheScope(cmd, prefix, clusterID)
+		if err := m.Delete(key); err != nil {
 			fmt.Fprintf(os.Stderr, "Error deleting entry %s: %v\n", key, err)
 			os.Exit(1)
 		}

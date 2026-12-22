@@ -759,6 +759,10 @@ func (m *standaloneTestEndpointInfoSource) GetID() uint64 {
 	return m.id
 }
 
+func (m *standaloneTestEndpointInfoSource) GetVNIID() uint64 {
+	return 0
+}
+
 func (m *standaloneTestEndpointInfoSource) GetIPv4Address() string {
 	return m.ipv4
 }
